@@ -6,6 +6,7 @@ const { clearSharesCache } = require('../utils/cache');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { CacheKeys } = require('../utils/constants');
 const { Cache } = require('../utils/config');
+const { buildSource, stableParams, applyETag, readListState, aggregateVersion } = require('../utils/version');
 const logger = require('../logger');
 
 const redis = db.redis;
@@ -20,6 +21,23 @@ const SHARE_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
  */
 function generateShareId() {
     return crypto.randomBytes(4).toString('hex');
+}
+
+/**
+ * 单条分享的条件请求校验。redirect 是 302 跳转，不参与 ETag
+ * @returns {boolean} true 表示已返回 304
+ */
+function checkShareEtag(share, req, res, type) {
+    if (type === 'redirect') return false;
+
+    return applyETag(
+        req,
+        res,
+        buildSource(
+            buildSource(share.id, share.updated_at),
+            stableParams({ id: req.query.id, type })
+        )
+    );
 }
 
 /**
@@ -40,7 +58,11 @@ router.get('/', asyncHandler(async (req, res) => {
             throw err;
         }
 
-        const type = req.query.type || 'json';
+        // 表示形式只认 redirect，其余一律按 json 处理；
+        // 跳转分支、缓存复用、ETag 三者共用同一个判断。
+        const type = String(req.query.type || 'json').toLowerCase() === 'redirect'
+            ? 'redirect'
+            : 'json';
         const cacheKey = CacheKeys.shareDetailKey(id);
 
         const cached = await redis.get(cacheKey);
@@ -51,6 +73,7 @@ router.get('/', asyncHandler(async (req, res) => {
                 err.status = 404;
                 throw err;
             }
+            if (checkShareEtag(parsed, req, res, type)) return;
             return respondByShare(parsed, type, req, res);
         }
 
@@ -71,15 +94,29 @@ router.get('/', asyncHandler(async (req, res) => {
             throw err;
         }
 
-        await redis.set(cacheKey, JSON.stringify(rows[0]), 'EX', Cache.TTL.SHARE_DETAIL);
+        const share = rows[0];
+        if (checkShareEtag(share, req, res, type)) return;
 
-        return respondByShare(rows[0], type, req, res);
+        await redis.set(cacheKey, JSON.stringify(share), 'EX', Cache.TTL.SHARE_DETAIL);
+
+        return respondByShare(share, type, req, res);
     }
 
     // 列表
     const cacheKey = CacheKeys.SHARES_LIST;
 
-    const cached = await redis.get(cacheKey);
+    const state = await readListState(
+        req,
+        CacheKeys.SHARES_VER,
+        Cache.TTL.SHARES_LIST,
+        cacheKey,
+        () => aggregateVersion('shares', '', [], 'id')
+    );
+
+    const etagSource = buildSource(state.version);
+    if (applyETag(req, res, etagSource)) return;
+
+    const cached = state.body !== null ? state.body : await state.getBody();
     if (cached) {
         const parsed = JSON.parse(cached);
         return res.json({

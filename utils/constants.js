@@ -14,6 +14,11 @@ const CacheKeys = {
     // 分享相关缓存键
     SHARES_LIST: 'shares:list',
 
+    // 列表内容版本信号（ETag 用，详见 utils/version.js）
+    POSTS_VER: 'posts:ver',
+    TALKS_VER: 'talks:ver',
+    SHARES_VER: 'shares:ver',
+
     // Token 相关缓存键
     TOKEN_PREFIX: 'tokens:',
     TOKEN_PATTERN: 'tokens:*',
@@ -161,6 +166,7 @@ const DBIndexes = {
 
     // talks 表索引
     TALKS_CREATED_AT: 'idx_talks_created_at',
+    TALKS_UPDATED_AT: 'idx_talks_updated_at',
     TALKS_TAGS: 'idx_talks_tags',
 
     // configs 表索引

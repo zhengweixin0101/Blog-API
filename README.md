@@ -121,6 +121,57 @@ curl -X POST http://localhost:8000/api/system/tokens \
 
 ---
 
+## 内容版本校验（ETag / 304）
+
+文章、说说、分享的公开读取接口均支持 HTTP 条件请求，前端可据此判断本地缓存是否过期，避免每次都下载完整内容。
+
+**支持的接口**：`GET /api/articles`、`GET /api/articles/:slug`、`GET /api/talks`、`GET /api/shares`、`GET /api/shares?id=xxx`（`type=redirect` 的 302 跳转除外）。
+
+**响应规则**
+
+| 客户端请求 | 服务端响应 | 前端处理 |
+|---|---|---|
+| 不带 `If-None-Match` | `200` + 完整内容 + `ETag` 响应头 | 正常解析，并保存 `ETag` |
+| 带 `If-None-Match` 且匹配 | `304 Not Modified`，无响应体 | 直接使用本地缓存，保留原 `ETag` |
+| 带 `If-None-Match` 但不匹配 | `200` + 新内容 + 新 `ETag` | 更新本地缓存，并保存新 `ETag` |
+
+**其他说明**
+
+- 响应统一带 `Cache-Control: private, no-cache`：浏览器可存储但每次回源校验；`private` 避免共享缓存串源或缓存未发布内容。
+- 前置 CDN 需透传 ETag（服务端已兼容 `-br` / `-gzip` / `-zstd` 后缀）；若要在边缘缓存，还需将 CORS 改为固定 `*` 并关闭 `credentials`。
+- ETag 由内容指纹（最新更新时间、记录数、最大 id）和查询参数生成，指纹缓存在 Redis；内容更新即失效，重启后重新生成且不会抖动。
+
+**前端接入示例**
+
+```js
+const cached = loadFromLocalCache(key); // { data, etag }
+
+const headers = cached?.etag
+    ? { 'If-None-Match': cached.etag }
+    : {};
+
+const res = await fetch('/api/articles?page=1&pageSize=10', {
+    headers,
+    cache: 'no-cache'
+});
+
+if (res.status === 304) {
+    // 内容未变化，直接使用本地缓存
+    return cached.data;
+}
+
+if (res.ok) {
+    const data = await res.json();
+    saveToLocalCache(key, {
+        data,
+        etag: res.headers.get('ETag') // 跨域场景下服务端已通过 CORS 暴露该响应头
+    });
+    return data;
+}
+```
+
+---
+
 ## 认证接口
 
 ### POST /api/system/login
@@ -1149,6 +1200,7 @@ DELETE /api/logs?days=7
 | imgs | object[] | 图片数组，每项包含 `{alt, url}` |
 | tags | string[] | 标签数组 |
 | created_at | string | 创建时间 |
+| updated_at | string | 更新时间 |
 
 ### Share (分享)
 | 字段 | 类型 | 说明 |

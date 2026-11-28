@@ -6,6 +6,7 @@ const { clearPostListCache, clearPostCache } = require('../utils/cache');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { CacheKeys } = require('../utils/constants');
 const { Cache } = require('../utils/config');
+const { buildSource, stableParams, applyETag, readListState, aggregateVersion } = require('../utils/version');
 const logger = require('../logger');
 
 const redis = db.redis;
@@ -28,9 +29,10 @@ const FIELD_MAP = {
  */
 router.get('/:slug', asyncHandler(async (req, res) => {
     const { slug } = req.params;
-    const { type = 'markdown' } = req.query;
+    // 内容分支、缓存键、ETag 三者共用同一个判断，避免各自漂移。
+    const isHtml = String(req.query.type || '').toLowerCase() === 'html';
 
-    const cacheKey = CacheKeys.postDetailKey(slug, type === 'html');
+    const cacheKey = CacheKeys.postDetailKey(slug, isHtml);
 
     const cached = await redis.get(cacheKey);
     if (cached) {
@@ -40,17 +42,22 @@ router.get('/:slug', asyncHandler(async (req, res) => {
             err.status = 404;
             throw err;
         }
+
+        const { __etag, ...data } = parsed;
+        if (__etag && applyETag(req, res, __etag)) return;
+
         return res.json({
             success: true,
             message: '获取成功',
-            ...parsed
+            ...data
         });
     }
 
     const { rows } = await db.query(
-        `SELECT slug, title, description, tags, content,
+        `SELECT id, slug, title, description, tags, content,
                 TO_CHAR(date, 'YYYY-MM-DD') AS date,
                 TO_CHAR(updated_at, 'YYYY-MM-DD') AS updated,
+                updated_at AS updated_at_raw,
                 published
          FROM articles
          WHERE slug = $1`,
@@ -71,8 +78,14 @@ router.get('/:slug', asyncHandler(async (req, res) => {
 
     const article = rows[0];
 
+    const etagSource = buildSource(
+        buildSource(article.id, article.updated_at_raw),
+        stableParams({ type: isHtml ? 'html' : 'markdown' })
+    );
+    if (applyETag(req, res, etagSource)) return;
+
     const content =
-        type === 'html'
+        isHtml
             ? marked.parse(article.content || '')
             : article.content || '';
 
@@ -91,7 +104,7 @@ router.get('/:slug', asyncHandler(async (req, res) => {
 
     await redis.set(
         cacheKey,
-        JSON.stringify(responseData),
+        JSON.stringify({ ...responseData, __etag: etagSource }),
         'EX',
         Cache.TTL.POST_DETAIL
     );
@@ -125,10 +138,61 @@ router.get('/', asyncHandler(async (req, res) => {
         throw err;
     }
 
-    const all = posts === 'all';
-    const cacheKey = CacheKeys.postListKey(all, fields, page, pageSize, sort);
+    // 归一化后的生效参数，让标签不随默认值、大小写、等价写法变化
+    const sortKey = sort.toLowerCase() === 'asc' ? 'asc' : 'desc';
+    const sortDir = sortKey === 'asc' ? 'ASC' : 'DESC';
 
-    const cached = await redis.get(cacheKey);
+    // 分页参数前置校验，非法参数应先返回 400，不能被 304 掩盖
+    let pageNum = null;
+    let pageSizeNum = null;
+    if (page && pageSize) {
+        pageNum = Number(page);
+        pageSizeNum = Number(pageSize);
+        if (isNaN(pageNum) || isNaN(pageSizeNum) || pageNum <= 0 || pageSizeNum <= 0) {
+            const err = new Error('分页参数必须为正整数');
+            err.status = 400;
+            throw err;
+        }
+    }
+
+    const all = String(posts || '').toLowerCase() === 'all';
+    const cacheKey = CacheKeys.postListKey(all, fields, pageNum, pageSizeNum, sortKey);
+
+    const state = await readListState(
+        req,
+        CacheKeys.POSTS_VER,
+        Cache.TTL.POST_LIST,
+        cacheKey,
+        () => aggregateVersion('articles', '', [], 'id')
+    );
+
+    // 只让真正生效的字段参与标签
+    const allowedFields = Object.keys(FIELD_MAP);
+    const effectiveFields = fields
+        ? [...new Set(fields.filter(f => allowedFields.includes(f)))]
+        : null;
+
+    // 全部为非法字段时拼不出 SELECT 列表，直接 400 并给出可选值；
+    // 部分非法仍按既有宽松策略忽略
+    if (fields && effectiveFields.length === 0) {
+        const err = new Error(`fields 参数不包含有效字段，可选值：${allowedFields.join(', ')}`);
+        err.status = 400;
+        throw err;
+    }
+
+    const etagSource = buildSource(
+        state.version,
+        stableParams({
+            posts: all ? 'all' : undefined,
+            fields: effectiveFields ? effectiveFields.join(',') : undefined,
+            page: pageNum,
+            pageSize: pageSizeNum,
+            sort: sortKey,
+        })
+    );
+    if (applyETag(req, res, etagSource)) return;
+
+    const cached = state.body !== null ? state.body : await state.getBody();
     if (cached) {
         const parsed = JSON.parse(cached);
         return res.json({
@@ -138,12 +202,8 @@ router.get('/', asyncHandler(async (req, res) => {
         });
     }
 
-    const allowedFields = Object.keys(FIELD_MAP);
-
-    const columns = fields
-        ? fields
-            .filter(f => allowedFields.includes(f))
-            .map(f => FIELD_MAP[f])
+    const columns = effectiveFields
+        ? effectiveFields.map(f => FIELD_MAP[f])
         : Object.values(FIELD_MAP);
 
     let query = `SELECT ${columns.join(', ')} FROM articles`;
@@ -153,20 +213,10 @@ router.get('/', asyncHandler(async (req, res) => {
         query += ' WHERE published = true';
     }
 
-    const sortOrder = sort.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-    query += ` ORDER BY date ${sortOrder}`;
+    query += ` ORDER BY date ${sortDir}`;
 
     // 分页处理
-    if (page && pageSize) {
-        const pageNum = Number(page);
-        const pageSizeNum = Number(pageSize);
-
-        if (isNaN(pageNum) || isNaN(pageSizeNum) || pageNum <= 0 || pageSizeNum <= 0) {
-            const err = new Error('分页参数必须为正整数');
-            err.status = 400;
-            throw err;
-        }
-
+    if (pageNum !== null) {
         const offset = (pageNum - 1) * pageSizeNum;
         query += ` LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
         params.push(pageSizeNum, offset);

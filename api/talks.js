@@ -5,6 +5,7 @@ const { clearTalksCache } = require('../utils/cache');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { CacheKeys } = require('../utils/constants');
 const { Cache } = require('../utils/config');
+const { buildSource, stableParams, applyETag, readListState, aggregateVersion } = require('../utils/version');
 const logger = require('../logger');
 
 const redis = db.redis;
@@ -28,6 +29,12 @@ router.get('/', asyncHandler(async (req, res) => {
     page = page ? Number(page) : null;
     pageSize = pageSize ? Number(pageSize) : null;
 
+    // 0 和非数字不会被当作有效分页（等价于不传），归一化成 null；
+    // 否则 ?page=0 与省略 page 返回相同内容却算出不同标签
+    if (isNaN(page) || page === 0) page = null;
+    if (isNaN(pageSize) || pageSize === 0) pageSize = null;
+    if (!tag) tag = null; // ?tag= 与不传 tag 返回相同内容，标签也应相同
+
     // 验证分页参数完整性
     if ((page && !pageSize) || (!page && pageSize)) {
         const err = new Error('分页参数不完整，必须同时提供 page 和 pageSize');
@@ -42,11 +49,32 @@ router.get('/', asyncHandler(async (req, res) => {
         throw err;
     }
 
-    const sortOrder = sort.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+    // 归一化后的生效参数
+    const sortKey = sort.toLowerCase() === 'asc' ? 'asc' : 'desc';
+    const sortDir = sortKey === 'asc' ? 'ASC' : 'DESC';
 
-    const cacheKey = CacheKeys.talksListKey(page, pageSize, tag, sort);
+    const cacheKey = CacheKeys.talksListKey(page, pageSize, tag, sortKey);
 
-    const cached = await redis.get(cacheKey);
+    const state = await readListState(
+        req,
+        CacheKeys.TALKS_VER,
+        Cache.TTL.TALKS_LIST,
+        cacheKey,
+        () => aggregateVersion('talks', '', [], 'id')
+    );
+
+    const etagSource = buildSource(
+        state.version,
+        stableParams({
+            page,
+            pageSize,
+            tag,
+            sort: sortKey,
+        })
+    );
+    if (applyETag(req, res, etagSource)) return;
+
+    const cached = state.body !== null ? state.body : await state.getBody();
     if (cached) {
         const parsed = JSON.parse(cached);
         return res.json({
@@ -66,7 +94,7 @@ router.get('/', asyncHandler(async (req, res) => {
     let baseQuery = `
         SELECT * FROM talks
         ${whereClause}
-        ORDER BY created_at ${sortOrder}
+        ORDER BY created_at ${sortDir}
     `;
 
     let result;
@@ -129,8 +157,8 @@ router.post('/', asyncHandler(async (req, res) => {
     const imgsArray = Array.isArray(imgs) ? imgs : [imgs];
 
     const query = `
-        INSERT INTO talks (content, location, links, imgs, tags, created_at)
-        VALUES ($1, $2, $3, $4, $5, NOW())
+        INSERT INTO talks (content, location, links, imgs, tags, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
         RETURNING *;
     `;
 
@@ -197,6 +225,7 @@ router.put('/', asyncHandler(async (req, res) => {
         throw err;
     }
 
+    fields.push(`updated_at = NOW()`);
     values.push(id);
 
     const query = `

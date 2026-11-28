@@ -67,6 +67,7 @@ app.use(cors({
             callback(error);
         }
     },
+    exposedHeaders: ['ETag'],
     credentials: true
 }));
 app.use(express.json({ limit: '2mb' }));

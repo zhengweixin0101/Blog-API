@@ -111,10 +111,12 @@ async function init() {
             links JSONB DEFAULT '[]'::JSONB,
             imgs JSONB DEFAULT '[]'::JSONB,
             tags TEXT[] DEFAULT '{}',
-            created_at TIMESTAMP DEFAULT NOW()
+            created_at TIMESTAMP DEFAULT NOW(),
+            updated_at TIMESTAMP DEFAULT NOW()
         );
 
         CREATE INDEX IF NOT EXISTS ${DBIndexes.TALKS_CREATED_AT} ON talks(created_at DESC);
+        CREATE INDEX IF NOT EXISTS ${DBIndexes.TALKS_UPDATED_AT} ON talks(updated_at);
         CREATE INDEX IF NOT EXISTS ${DBIndexes.TALKS_TAGS} ON talks USING GIN(tags);
     `;
 

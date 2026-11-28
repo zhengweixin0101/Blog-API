@@ -51,6 +51,8 @@ async function clearPostListCache() {
                 }
             }
         } while (cursor !== '0');
+
+        await redis.del(CacheKeys.POSTS_VER);
     };
 
     await deleteWithRetry(clear, '清除文章列表缓存时出错');
@@ -85,12 +87,16 @@ async function clearTalksCache() {
         do {
             const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', CacheKeys.TALKS_PATTERN, 'COUNT', Cache.SCAN_COUNT);
             cursor = nextCursor;
-            if (keys.length > 0) {
-                for (let i = 0; i < keys.length; i += Cache.DELETE_BATCH_SIZE) {
-                    await redis.del(...keys.slice(i, i + Cache.DELETE_BATCH_SIZE));
+            // 版本信号留到最后删，避免"新 ETag 配旧响应体"的窗口
+            const bodyKeys = keys.filter(k => k !== CacheKeys.TALKS_VER);
+            if (bodyKeys.length > 0) {
+                for (let i = 0; i < bodyKeys.length; i += Cache.DELETE_BATCH_SIZE) {
+                    await redis.del(...bodyKeys.slice(i, i + Cache.DELETE_BATCH_SIZE));
                 }
             }
         } while (cursor !== '0');
+
+        await redis.del(CacheKeys.TALKS_VER);
     };
 
     await deleteWithRetry(clear, '清除说说缓存时出错');
@@ -107,12 +113,16 @@ async function clearSharesCache() {
         do {
             const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', CacheKeys.SHARES_PATTERN, 'COUNT', Cache.SCAN_COUNT);
             cursor = nextCursor;
-            if (keys.length > 0) {
-                for (let i = 0; i < keys.length; i += Cache.DELETE_BATCH_SIZE) {
-                    await redis.del(...keys.slice(i, i + Cache.DELETE_BATCH_SIZE));
+            // 版本信号留到最后删，避免"新 ETag 配旧响应体"的窗口
+            const bodyKeys = keys.filter(k => k !== CacheKeys.SHARES_VER);
+            if (bodyKeys.length > 0) {
+                for (let i = 0; i < bodyKeys.length; i += Cache.DELETE_BATCH_SIZE) {
+                    await redis.del(...bodyKeys.slice(i, i + Cache.DELETE_BATCH_SIZE));
                 }
             }
         } while (cursor !== '0');
+
+        await redis.del(CacheKeys.SHARES_VER);
     };
 
     await deleteWithRetry(clear, '清除分享缓存时出错');
