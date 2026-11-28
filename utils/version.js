@@ -87,7 +87,8 @@ function applyETag(req, res, source) {
     const normalize = value => String(value)
         .trim()
         .replace(/^W\//i, '')
-        .replace(/(-br|-gzip|-zstd)(?="?$)/i, '');
+        .replace(/(-br|-gzip|-zstd)(?="?$)/i, '')
+        .replace(/^"|"$/g, '');
     const candidates = String(header).split(',').map(normalize);
 
     if (candidates.includes('*') || candidates.includes(normalize(etag))) {
@@ -128,7 +129,7 @@ const inFlight = new Map();
  * 读取版本信号：优先用 Redis 里的值，缺失时才回退到数据库聚合并写回。
  *
  * @param {string} key - 版本信号缓存键
- * @param {number} ttl - 缓存秒数，与对应的列表缓存保持一致
+ * @param {number} ttl - 版本信号缓存秒数（见 Cache.TTL.VERSION_SIGNAL）
  * @param {Function} compute - 缓存缺失时的回退计算，返回版本信号字符串
  * @returns {Promise<string>}
  */

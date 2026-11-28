@@ -19,7 +19,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
     // 验证排序参数
     const validSortValues = ['asc', 'desc'];
-    if (!validSortValues.includes(sort.toLowerCase())) {
+    if (typeof sort !== 'string' || !validSortValues.includes(sort.toLowerCase())) {
         const err = new Error('排序参数只能是 asc 或 desc');
         err.status = 400;
         throw err;
@@ -43,7 +43,8 @@ router.get('/', asyncHandler(async (req, res) => {
     }
 
     // 验证参数有效性
-    if ((page && (isNaN(page) || page <= 0)) || (pageSize && (isNaN(pageSize) || pageSize <= 0))) {
+    if ((page && (!Number.isInteger(page) || page <= 0)) ||
+        (pageSize && (!Number.isInteger(pageSize) || pageSize <= 0))) {
         const err = new Error('分页参数必须为正整数');
         err.status = 400;
         throw err;
@@ -58,7 +59,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const state = await readListState(
         req,
         CacheKeys.TALKS_VER,
-        Cache.TTL.TALKS_LIST,
+        Cache.TTL.VERSION_SIGNAL,
         cacheKey,
         () => aggregateVersion('talks', '', [], 'id')
     );

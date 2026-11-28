@@ -15,9 +15,15 @@ const CacheKeys = {
     SHARES_LIST: 'shares:list',
 
     // 列表内容版本信号（ETag 用，详见 utils/version.js）
-    POSTS_VER: 'posts:ver',
     TALKS_VER: 'talks:ver',
     SHARES_VER: 'shares:ver',
+
+    /**
+     * 文章列表版本信号缓存键（按变体分键）
+     * @param {boolean} all - 是否包含未发布文章
+     * @returns {string}
+     */
+    postsVerKey: (all = false) => `posts:ver:${all ? 'all' : 'published'}`,
 
     // Token 相关缓存键
     TOKEN_PREFIX: 'tokens:',

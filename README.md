@@ -139,7 +139,8 @@ curl -X POST http://localhost:8000/api/system/tokens \
 
 - 响应统一带 `Cache-Control: private, no-cache`：浏览器可存储但每次回源校验；`private` 避免共享缓存串源或缓存未发布内容。
 - 前置 CDN 需透传 ETag（服务端已兼容 `-br` / `-gzip` / `-zstd` 后缀）；若要在边缘缓存，还需将 CORS 改为固定 `*` 并关闭 `credentials`。
-- ETag 由内容指纹（最新更新时间、记录数、最大 id）和查询参数生成，指纹缓存在 Redis；内容更新即失效，重启后重新生成且不会抖动。
+- ETag 由内容指纹和查询参数生成，内容更新时指纹主动失效；文章列表按 `posts=all` / 已发布分键，改草稿不影响公开列表的 ETag。
+- 跨域条件请求会触发 CORS 预检，已设 `maxAge: 600`，预检结果缓存 10 分钟。
 
 **前端接入示例**
 

@@ -68,6 +68,7 @@ app.use(cors({
         }
     },
     exposedHeaders: ['ETag'],
+    maxAge: 600,
     credentials: true
 }));
 app.use(express.json({ limit: '2mb' }));

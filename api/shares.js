@@ -108,7 +108,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const state = await readListState(
         req,
         CacheKeys.SHARES_VER,
-        Cache.TTL.SHARES_LIST,
+        Cache.TTL.VERSION_SIGNAL,
         cacheKey,
         () => aggregateVersion('shares', '', [], 'id')
     );

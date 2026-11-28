@@ -25,6 +25,7 @@ const Cache = {
         SHARES_LIST: 60 * 60,  // 分享列表
         SHARE_DETAIL: 60 * 60, // 分享详情
         NOT_FOUND: 60,          // 404 负缓存
+        VERSION_SIGNAL: 120,    // 列表内容版本信号（ETag 用，非必要不用修改）
     },
     DOUBLE_DELETE_DELAY: 500,    // 延迟双删间隔（毫秒）
     SCAN_COUNT: 100,             // Redis SCAN 每次返回数量

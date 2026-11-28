@@ -52,7 +52,10 @@ async function clearPostListCache() {
             }
         } while (cursor !== '0');
 
-        await redis.del(CacheKeys.POSTS_VER);
+        await redis.del(
+            CacheKeys.postsVerKey(true),
+            CacheKeys.postsVerKey(false)
+        );
     };
 
     await deleteWithRetry(clear, '清除文章列表缓存时出错');

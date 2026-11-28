@@ -22,6 +22,9 @@ const FIELD_MAP = {
     updated: "TO_CHAR(updated_at, 'YYYY-MM-DD') AS updated",
 };
 
+// 详情 HTML 的渲染版本盐
+const RENDER_VERSION = '1';
+
 /**
  * GET /api/articles/:slug - 获取单篇文章详情
  * Query: ?type=html|markdown
@@ -79,6 +82,7 @@ router.get('/:slug', asyncHandler(async (req, res) => {
     const article = rows[0];
 
     const etagSource = buildSource(
+        RENDER_VERSION,
         buildSource(article.id, article.updated_at_raw),
         stableParams({ type: isHtml ? 'html' : 'markdown' })
     );
@@ -127,12 +131,16 @@ router.get('/:slug', asyncHandler(async (req, res) => {
  */
 router.get('/', asyncHandler(async (req, res) => {
     const { posts, fields: fieldsQuery } = req.query;
-    const fields = fieldsQuery ? fieldsQuery.split(',').map(f => f.trim()) : null;
+    const fields = fieldsQuery
+        ? (Array.isArray(fieldsQuery) ? fieldsQuery : [fieldsQuery])
+            .flatMap(f => String(f).split(','))
+            .map(f => f.trim())
+        : null;
     const { page, pageSize, sort = 'desc' } = req.query;
 
     // 验证排序参数
     const validSortValues = ['asc', 'desc'];
-    if (!validSortValues.includes(sort.toLowerCase())) {
+    if (typeof sort !== 'string' || !validSortValues.includes(sort.toLowerCase())) {
         const err = new Error('排序参数只能是 asc 或 desc');
         err.status = 400;
         throw err;
@@ -148,7 +156,7 @@ router.get('/', asyncHandler(async (req, res) => {
     if (page && pageSize) {
         pageNum = Number(page);
         pageSizeNum = Number(pageSize);
-        if (isNaN(pageNum) || isNaN(pageSizeNum) || pageNum <= 0 || pageSizeNum <= 0) {
+        if (!Number.isInteger(pageNum) || !Number.isInteger(pageSizeNum) || pageNum <= 0 || pageSizeNum <= 0) {
             const err = new Error('分页参数必须为正整数');
             err.status = 400;
             throw err;
@@ -156,17 +164,8 @@ router.get('/', asyncHandler(async (req, res) => {
     }
 
     const all = String(posts || '').toLowerCase() === 'all';
-    const cacheKey = CacheKeys.postListKey(all, fields, pageNum, pageSizeNum, sortKey);
 
-    const state = await readListState(
-        req,
-        CacheKeys.POSTS_VER,
-        Cache.TTL.POST_LIST,
-        cacheKey,
-        () => aggregateVersion('articles', '', [], 'id')
-    );
-
-    // 只让真正生效的字段参与标签
+    // 只让真正生效的字段参与缓存键与标签
     const allowedFields = Object.keys(FIELD_MAP);
     const effectiveFields = fields
         ? [...new Set(fields.filter(f => allowedFields.includes(f)))]
@@ -179,6 +178,19 @@ router.get('/', asyncHandler(async (req, res) => {
         err.status = 400;
         throw err;
     }
+
+    // 缓存键与 ETag 共用同一份归一化字段，
+    // 否则 fields=title 与 fields=title,bogus 会各落一份内容完全相同的 body 缓存
+    const cacheKey = CacheKeys.postListKey(all, effectiveFields, pageNum, pageSizeNum, sortKey);
+
+    const state = await readListState(
+        req,
+        CacheKeys.postsVerKey(all),
+        Cache.TTL.VERSION_SIGNAL,
+        cacheKey,
+        // published 变体只看已发布文章：编辑草稿不应该让公开列表的 ETag 变化
+        () => aggregateVersion('articles', all ? '' : 'WHERE published = true', [], 'id')
+    );
 
     const etagSource = buildSource(
         state.version,
