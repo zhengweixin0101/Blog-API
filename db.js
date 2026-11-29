@@ -120,15 +120,28 @@ async function init() {
         CREATE INDEX IF NOT EXISTS ${DBIndexes.TALKS_TAGS} ON talks USING GIN(tags);
     `;
 
-    const createAdminTableQuery = `
+    const createConfigsTableQuery = `
         CREATE TABLE IF NOT EXISTS configs (
             key TEXT PRIMARY KEY,
             value JSONB NOT NULL DEFAULT '{}'::jsonb,
             description TEXT,
-            updated_at TIMESTAMP DEFAULT NOW()
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
 
         CREATE INDEX IF NOT EXISTS ${DBIndexes.CONFIGS_UPDATED_AT} ON configs(updated_at DESC);
+
+        CREATE OR REPLACE FUNCTION set_updated_at() RETURNS TRIGGER AS $$
+        BEGIN
+            NEW.updated_at = NOW();
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+
+        DROP TRIGGER IF EXISTS trg_configs_updated_at ON configs;
+        CREATE TRIGGER trg_configs_updated_at
+            BEFORE UPDATE ON configs
+            FOR EACH ROW EXECUTE FUNCTION set_updated_at();
     `;
 
     const createSharesTableQuery = `
@@ -157,7 +170,7 @@ async function init() {
     }
 
     if (!existingTables.includes('configs')) {
-        await pool.query(createAdminTableQuery);
+        await pool.query(createConfigsTableQuery);
         newlyCreated.push('configs');
     }
 

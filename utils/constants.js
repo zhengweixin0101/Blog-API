@@ -182,7 +182,16 @@ const DBIndexes = {
     SHARES_CREATED_AT: 'idx_shares_created_at'
 };
 
+/**
+ * configs 表中的系统保留 key
+ * 这些 key 由专用逻辑读写，禁止通过通用 /api/system/config 接口读写
+ */
+const RESERVED_CONFIG_KEYS = [
+    'admin',   // 管理员账号 { username, password(bcrypt) }，见 api/system/login.js / middleware/auth.js
+];
+
 module.exports = {
     CacheKeys,
-    DBIndexes
+    DBIndexes,
+    RESERVED_CONFIG_KEYS
 };

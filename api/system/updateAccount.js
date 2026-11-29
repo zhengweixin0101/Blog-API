@@ -53,7 +53,7 @@ router.post('/', asyncHandler(async (req, res) => {
     // 更新 configs 表
     await db.query(
         `UPDATE configs
-         SET value = $1
+         SET value = $1, updated_at = NOW()
          WHERE key = $2`,
         [JSON.stringify(updatedConfig), 'admin']
     );

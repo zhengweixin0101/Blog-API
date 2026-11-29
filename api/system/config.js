@@ -2,8 +2,14 @@ const express = require('express');
 const db = require('../../db.js');
 const { asyncHandler } = require('../../middleware/errorHandler');
 const logger = require('../../logger');
+const { RESERVED_CONFIG_KEYS } = require('../../utils/constants');
 
 const router = express.Router();
+
+// 系统保留 key：由专用逻辑读写，禁止通过通用 config 接口读写
+function isReservedKey(key) {
+    return RESERVED_CONFIG_KEYS.includes(key);
+}
 
 /**
  * GET /api/system/config - 获取配置
@@ -16,6 +22,13 @@ router.get('/', asyncHandler(async (req, res) => {
         return res.status(400).json({
             success: false,
             error: '缺少必须的查询参数: key'
+        });
+    }
+
+    if (isReservedKey(key)) {
+        return res.status(403).json({
+            success: false,
+            error: `key "${key}" 为系统保留，不能通过此接口读取`
         });
     }
 
@@ -59,37 +72,28 @@ router.post('/', asyncHandler(async (req, res) => {
         });
     }
 
-    // 检查配置是否已存在
-    const existingConfig = await db.query(
-        'SELECT * FROM configs WHERE key = $1',
-        [key]
-    );
-
-    if (existingConfig.rows.length > 0) {
-        // 更新现有配置
-        await db.query(
-            `UPDATE configs
-             SET value = $1, description = $2, updated_at = NOW()
-             WHERE key = $3`,
-            [JSON.stringify(value), description || null, key]
-        );
-    } else {
-        // 创建新配置
-        await db.query(
-            `INSERT INTO configs (key, value, description)
-             VALUES ($1, $2, $3)`,
-            [key, JSON.stringify(value), description || null]
-        );
+    if (isReservedKey(key)) {
+        return res.status(403).json({
+            success: false,
+            error: `key "${key}" 为系统保留，不能通过此接口写入`
+        });
     }
 
-    const action = existingConfig.rows.length > 0
-        ? `更新配置 "${key}"`
-        : `创建配置 "${key}"`;
-    logger.logFromRequest(req, action, 200);
+    await db.query(
+        `INSERT INTO configs (key, value, description)
+         VALUES ($1, $2::jsonb, $3)
+         ON CONFLICT (key) DO UPDATE
+           SET value = EXCLUDED.value,
+               description = EXCLUDED.description,
+               updated_at = NOW()`,
+        [key, JSON.stringify(value), description || null]
+    );
+
+    logger.logFromRequest(req, `保存配置 "${key}"`, 200);
 
     res.json({
         success: true,
-        message: existingConfig.rows.length > 0 ? '配置更新成功' : '配置创建成功',
+        message: '配置保存成功',
         data: {
             key,
             value,
