@@ -13,11 +13,57 @@ function isReservedKey(key) {
 
 /**
  * GET /api/system/config - 获取配置
- * Query: { key }
+ * Query（三选一）:
+ * - { key }  获取单个配置
+ * - { keys } 批量获取，可重复传参：?keys=a&keys=b
+ * - { all }  传 true 获取全部非保留配置
  */
 router.get('/', asyncHandler(async (req, res) => {
-    const { key } = req.query;
+    const { key, keys, all } = req.query;
 
+    // 批量获取
+    if (all || keys) {
+        let result;
+
+        if (all) {
+            // 排除系统保留 key
+            result = await db.query(
+                'SELECT * FROM configs WHERE key <> ALL($1) ORDER BY key',
+                [RESERVED_CONFIG_KEYS]
+            );
+        } else {
+            const requestedKeys = [...new Set(Array.isArray(keys) ? keys : [keys])];
+
+            const reservedKey = requestedKeys.find(isReservedKey);
+            if (reservedKey) {
+                return res.status(403).json({
+                    success: false,
+                    error: `key "${reservedKey}" 为系统保留，不能通过此接口读取`
+                });
+            }
+
+            result = await db.query(
+                'SELECT * FROM configs WHERE key = ANY($1) ORDER BY key',
+                [requestedKeys]
+            );
+        }
+
+        const data = Object.fromEntries(result.rows.map(config => [
+            config.key,
+            {
+                value: config.value,
+                description: config.description,
+                updatedAt: config.updated_at
+            }
+        ]));
+
+        return res.json({
+            success: true,
+            data
+        });
+    }
+
+    // 单个获取
     if (!key) {
         return res.status(400).json({
             success: false,

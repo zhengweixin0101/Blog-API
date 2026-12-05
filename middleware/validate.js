@@ -152,8 +152,10 @@ const setConfigSchema = Joi.object({
 
 // 获取配置验证
 const getConfigSchema = Joi.object({
-    key: Joi.string().min(1).max(200).required()
-});
+    key: Joi.string().min(1).max(200),
+    keys: Joi.array().items(Joi.string().min(1).max(200)).single().max(100),
+    all: Joi.boolean().valid(true)
+}).or('key', 'keys', 'all');
 
 // 日志查询验证
 const logsQuerySchema = Joi.object({

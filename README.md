@@ -415,8 +415,10 @@ if (res.ok) {
 ### GET /api/system/config
 获取配置
 
-**查询参数**:
-- `key` - 必填，配置键名
+**查询参数**（`key`、`keys`、`all` 三选一）:
+- `key` - 配置键名，获取单个配置
+- `keys` - 批量获取，可重复传参，最多 100 个：`?keys=a&keys=b`
+- `all` - 传 `true` 获取全部非系统保留配置
 
 **请求头**:
 - `Authorization: Bearer <token>`
@@ -424,9 +426,11 @@ if (res.ok) {
 **示例请求**:
 ```
 GET /api/system/config?key=site_name
+GET /api/system/config?keys=site_name&keys=site_description
+GET /api/system/config?all=true
 ```
 
-**响应示例**:
+**响应示例**（单个 `key`）:
 ```json
 {
   "success": true,
@@ -435,6 +439,25 @@ GET /api/system/config?key=site_name
     "value": "我的博客",
     "description": "站点名称",
     "updatedAt": "2024-01-01T00:00:00.000Z"
+  }
+}
+```
+
+**响应示例**（`keys` 或 `all`，`data` 以配置 key 为索引，不存在的 key 不会出现）:
+```json
+{
+  "success": true,
+  "data": {
+    "site_name": {
+      "value": "我的博客",
+      "description": "站点名称",
+      "updatedAt": "2024-01-01T00:00:00.000Z"
+    },
+    "site_description": {
+      "value": "一个博客",
+      "description": "站点描述",
+      "updatedAt": "2024-01-01T00:00:00.000Z"
+    }
   }
 }
 ```
